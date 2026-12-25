@@ -1,0 +1,61 @@
+name: Compilar APK desde ZIP
+
+on:
+  push:
+    paths: ['**.zip']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Descomprimir el ZIP más reciente
+        run: |
+          ZIP=$(git ls-files -z '*.zip' | while IFS= read -r -d '' f; do
+                  printf '%s\t%s\n' "$(git log -1 --format=%ct -- "$f")" "$f"
+                done | sort -rn | head -n1 | cut -f2-)
+          [ -n "$ZIP" ] || { echo "::error::No hay ningún .zip en el repositorio"; exit 1; }
+          echo "Usando: $ZIP"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/src"
+          SETTINGS=$(find "$RUNNER_TEMP/src" -name 'settings.gradle*' -not -path '*/__MACOSX/*' | head -n1)
+          [ -n "$SETTINGS" ] || { echo "::error::El zip no contiene un proyecto Gradle"; exit 1; }
+          echo "PROJ=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Descargar sherpa-onnx 1.13.8
+        run: |
+          mkdir -p "$PROJ/app/libs"
+          curl -fL --retry 3 -o "$PROJ/app/libs/sherpa-onnx.aar" \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-1.13.8.aar
+
+      - name: Descargar LAME 3.100 (MP3)
+        continue-on-error: true
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/lame.tar.gz" \
+            https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+          mkdir -p "$PROJ/app/src/main/cpp/lame"
+          tar -xzf "$RUNNER_TEMP/lame.tar.gz" -C "$PROJ/app/src/main/cpp/lame" --strip-components=1
+
+      - name: Compilar APK
+        working-directory: ${{ env.PROJ }}
+        run: |
+          gradle wrapper --gradle-version 8.9
+          ./gradlew assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KoeStudio-debug
+          path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
