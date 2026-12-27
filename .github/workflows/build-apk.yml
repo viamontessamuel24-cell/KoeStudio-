@@ -5,6 +5,9 @@ on:
     paths: ['**.zip']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -59,3 +62,12 @@ jobs:
           name: KoeStudio-debug
           path: ${{ env.PROJ }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publicar el APK en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROJ"/app/build/outputs/apk/debug/*.apk KoeStudio.apk
+          gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" KoeStudio.apk \
+            --title "KoeStudio, compilación ${{ github.run_number }}" \
+            --notes "APK para Android 8 o superior (arm64)." --latest
